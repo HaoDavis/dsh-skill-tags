@@ -1,0 +1,7 @@
+# dsh-skill-tags — 技能标签
+#
+# 给全局技能打标签，再用标签组决定一个工作区（以及它新建的对话）能用哪些技能。
+# 标签存于 $DSH_HOME/skill-tags/state.json，删标签不会删技能。
+- insert:
+    - id: skill-tags
+      name: dsh-skill-tags

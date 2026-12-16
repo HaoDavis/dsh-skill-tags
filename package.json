@@ -1,0 +1,61 @@
+{
+  "name": "dsh-skill-tags",
+  "version": "0.0.6",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Skill tags for DeepSeek Harness — group global skills into reusable tag sets, let each Workspace and each new conversation use only its own group, and search, install or remove skills from skills.sh.",
+  "author": "Davis <haodavis@qq.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HaoDavis/dsh-skill-tags.git"
+  },
+  "homepage": "https://github.com/HaoDavis/dsh-skill-tags#readme",
+  "bugs": {
+    "url": "https://github.com/HaoDavis/dsh-skill-tags/issues"
+  },
+  "keywords": [
+    "deepseek",
+    "harness",
+    "dsh",
+    "dsh-plugin",
+    "skills",
+    "tags",
+    "skills.sh"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js",
+    "test": "node --test test/"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-context-menu",
+        "@deepseek-ai/dsh-client-ui-renderer"
+      ]
+    },
+    "engines": {
+      "dsh": "^0.3.0-rc.1"
+    }
+  }
+}

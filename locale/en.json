@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Skill tags",
+    "description": "Group global skills into tags, decide which group each Workspace's new conversations use, and browse skills.sh to install or remove global skills.",
+    "detail": "docs/DETAIL.md"
+  }
+}
