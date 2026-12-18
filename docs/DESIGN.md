@@ -61,6 +61,7 @@ DSH 的技能是**全局**的（`~/.dsh/skills`、`~/.agents/skills`、项目根
 ### 6. 浏览器侧
 
 - 页面、菜单、芯片全部用**宿主槽位**（`sidebar.panellist`、`main`、`contextMenus`、`conversation.hero.options`、`conversation.session.header.actions`）；
+- 新会话芯片解析“当前会话属于哪个工作区”时，用宿主给槽位的标准属性 `useWorkspaces` 读取实时 Workspace 列表（和宿主 New Session 的工作区芯片同源），`/state` 里的 `sessionWorkspace` 只作回退。后者是插件页面读取时的在线会话映射：新建的会话或刚换过工作区的草稿不在其中，会让芯片误显示「全部技能」。
 - 外观尽量抄宿主：芯片几何来自 `AgentPresetSeat`，列表/卡片沿用 `--dsw-alias-*` token；
 - 样式表在插件加载时注入一次（`ctx.effect` + `<style>`）。早期版本把样式放在页面组件里，导致页面没打开时芯片完全无样式（浏览器默认按钮）；
 - 不做跨站请求：HTTP 桥接只接受本机回环 socket、回环 Host（`127.0.0.1` / `localhost` / `::1`）与同源 Origin。校验 Host 是为了挡 DNS rebinding：攻击域名解析到 127.0.0.1 时，Origin 与 Host 仍然相等。

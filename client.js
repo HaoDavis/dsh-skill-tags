@@ -1810,6 +1810,13 @@ window.__ModuleLoader__.load({
       const sessionId = props.sessionId
       const [open, setOpen] = useState(false)
       const anchorRef = useRef(null)
+      // The plugin's own /state snapshot only maps sessions that were live when
+      // the page fetched it. A session created since then (or a draft moved to
+      // another workspace) is missing there, so read the host's live workspace
+      // list the same way the New Session workspace chip does.
+      const workspaces = typeof props.useWorkspaces === 'function'
+        ? props.useWorkspaces(snapshot => snapshot)
+        : undefined
 
       useEffect(() => { if (state.status !== 'ready') void refresh() }, [])
       useEffect(() => {
@@ -1835,7 +1842,8 @@ window.__ModuleLoader__.load({
       if (app.started[sessionId] === true) return null
 
       const choice = app.sessionChoices[sessionId]
-      const workspaceId = app.sessionWorkspace[sessionId]
+      const workspaceId = workspaces?.items?.find(workspace => workspace.sessionIds.includes(sessionId))?.workspaceId
+        ?? app.sessionWorkspace[sessionId]
       const inherited = workspaceId === undefined ? [] : namesOf(app.workspaceTags[workspaceId] ?? [])
       const chosen = choice === undefined ? inherited : namesOf(choice)
       // Keep the chip as short as the official preset chip: the tag names only,

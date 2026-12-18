@@ -140,7 +140,7 @@ async function mountPage(t, tab) {
     hooks.store.effects.length = 0
     return tree
   }
-  return { render, requests, replies }
+  return { render, requests, replies, registered, hooks }
 }
 
 /** `require` substitute for the module factory. */
@@ -484,4 +484,44 @@ test('a ranking failure says whether reloading the plugin would help', async (t)
   find(render(), element => element.type === 'button' && element.props.children === 'leaderboardRetry').props.onClick()
   await settle()
   assert.match(textOf(render()), /catalogUpstream/, 'a network failure is named as such')
+})
+
+test('a new-session chip inherits the live workspace group when the plugin snapshot is stale', async (t) => {
+  const { render, replies, registered, hooks } = await mountPage(t, 'skills')
+  replies.state = {
+    ok: true,
+    value: {
+      tags: [{ id: 'tag_flow', name: '开发' }],
+      skillTags: {},
+      workspaceTags: { 'ws-1': ['tag_flow'] },
+      sessionTags: {},
+      sessionChoices: {},
+      sessionAllow: {},
+      installs: {},
+      // The plugin fetched this before the user opened a new session: it has
+      // no entry for the session that now belongs to ws-1.
+      sessionWorkspace: {},
+      started: {},
+      skills: [],
+      complete: true,
+      home: '/home/.dsh',
+    },
+  }
+  render()
+  await settle()
+
+  const Picker = registered.get('conversation.hero.options:skill-tags.session')
+  assert.equal(typeof Picker, 'function', 'the new-session picker must be registered')
+  hooks.reset()
+  const tree = Picker({
+    sessionId: 'session-new',
+    t: key => key,
+    useWorkspaces: selector => selector({
+      phase: 'ready',
+      items: [{ workspaceId: 'ws-1', sessionIds: ['session-new'] }],
+    }),
+  })
+  const text = textOf(tree)
+  assert.match(text, /开发/, 'the chip shows the workspace group that will apply to the new session')
+  assert.doesNotMatch(text, /heroAll/, 'it must not fall back to 全部技能 while the plugin snapshot lags behind')
 })
