@@ -16,7 +16,7 @@ import { apply, installCatalog, leaderboardSkills, searchCatalog } from '../inde
 const ORIGINAL_HOME = process.env.DSH_HOME
 
 /** Apply the plugin to a throwaway profile and expose its bridge as `call`. */
-async function createHarness(t, reuseHome, liveAgents = [], initialSkills = []) {
+async function createHarness(t, reuseHome, liveAgents = [], initialSkills = [], connection) {
   const home = reuseHome ?? await mkdtemp(join(tmpdir(), 'skill-tags-test-'))
   process.env.DSH_HOME = home
   t.after(async () => {
@@ -29,14 +29,17 @@ async function createHarness(t, reuseHome, liveAgents = [], initialSkills = []) 
   const handlers = {}
   /** What `ctx.skills.list` answers; a test may replace it mid-flight. */
   let skills = initialSkills
+  let route
   const ctx = {
     on(name, callback) { (handlers[name] ??= []).push(callback) },
+    get(name) { return name === 'connection' ? connection : undefined },
     effect(callback) {
       const disposer = callback()
       return typeof disposer === 'function' ? disposer : () => {}
     },
     webServer: {
       register(options) {
+        route = options
         handler = options.handler
         return () => {}
       },
@@ -48,6 +51,7 @@ async function createHarness(t, reuseHome, liveAgents = [], initialSkills = []) 
   }
   apply(ctx)
   assert.equal(typeof handler, 'function', 'the bridge route must be registered')
+  assert.equal(route.auth, 'anonymous', 'admission is delegated to connection.admit, so the framework auth must not double-check')
 
   const call = async (method, path, body, headers = {}, remoteAddress = '127.0.0.1') => {
     const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body))]
@@ -71,6 +75,7 @@ async function createHarness(t, reuseHome, liveAgents = [], initialSkills = []) 
   return {
     home,
     call,
+    route,
     handlers,
     setSkills(next) { skills = next },
     stateFile: join(home, 'skill-tags', 'state.json'),
@@ -422,6 +427,43 @@ test('the bridge refuses cross-origin and non-loopback callers', async (t) => {
 
   const localhost = await call('GET', '/state', undefined, { host: 'localhost:52402' })
   assert.equal(localhost.status, 200, 'plain localhost still works')
+})
+
+test('the bridge defers to connection.admit for host route admission', async (t) => {
+  const seen = []
+  const connection = {
+    admit(request) {
+      seen.push(request)
+      // A foreign Host is exactly what the host source policy refuses.
+      return request.headers.host === 'evil.test:52402' ? { rejection: 403 } : { peer: { id: 'peer-1' } }
+    },
+  }
+  const { call } = await createHarness(t, undefined, [], [], connection)
+
+  const denied = await call('GET', '/state', undefined, { host: 'evil.test:52402' })
+  assert.equal(denied.status, 403, 'the presence of connection.admit alone is not an admission')
+  assert.match(denied.body.error, /受信|来源/)
+
+  const allowed = await call('GET', '/state')
+  assert.equal(allowed.status, 200, allowed.body.error)
+  assert.equal(seen.length, 2, 'every bridge request asks the host, admitted or refused')
+  assert.equal(typeof seen[0].headers.host, 'string', 'the host gets the raw request facts')
+})
+
+test('a re-authentication refusal maps to its own status and reason', async (t) => {
+  const connection = { admit: () => ({ rejection: 401 }) }
+  const { call } = await createHarness(t, undefined, [], [], connection)
+  const refused = await call('GET', '/state')
+  assert.equal(refused.status, 401)
+  assert.match(refused.body.error, /身份/)
+})
+
+test('without a connection service the bridge keeps its own source checks', async (t) => {
+  const { call } = await createHarness(t)
+  const ok = await call('GET', '/state')
+  assert.equal(ok.status, 200, ok.body.error)
+  const crossSite = await call('GET', '/state', undefined, { 'sec-fetch-site': 'cross-site' })
+  assert.equal(crossSite.status, 403)
 })
 
 test('a reload re-arms the skill guard for running conversations', async (t) => {

@@ -65,6 +65,7 @@ DSH 的技能是**全局**的（`~/.dsh/skills`、`~/.agents/skills`、项目根
 - 外观尽量抄宿主：芯片几何来自 `AgentPresetSeat`，列表/卡片沿用 `--dsw-alias-*` token；
 - 样式表在插件加载时注入一次（`ctx.effect` + `<style>`）。早期版本把样式放在页面组件里，导致页面没打开时芯片完全无样式（浏览器默认按钮）；
 - 不做跨站请求：HTTP 桥接只接受本机回环 socket、回环 Host（`127.0.0.1` / `localhost` / `::1`）与同源 Origin。校验 Host 是为了挡 DNS rebinding：攻击域名解析到 127.0.0.1 时，Origin 与 Host 仍然相等。
+- 准入交给宿主：0.0.7 起桥接路由声明为 `auth: 'anonymous'`，每个请求先过宿主的 `connection.admit`——来源策略（Host、Origin、`Sec-Fetch-Site`、回环与绑定地址）和身份校验都由宿主一处负责——被拒绝就按宿主给的状态码原样回应；上面那条本机校验只在宿主没有 `connection` 服务时兜底。这样接入宿主的准入，又不会和宿主各维护一套会漂移的判断。
 
 ### 7. skills.sh 目录：搜索与下载
 

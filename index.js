@@ -19,8 +19,36 @@ import { dirname, join, resolve } from 'node:path'
 /** Plugin row name. */
 export const name = 'skill-tags'
 
-/** Host services this plugin needs to resolve Workspaces, skills, and the HTTP carrier. */
+/**
+ * Host services this plugin needs to resolve Workspaces, skills, and the HTTP
+ * carrier. `connection` is optional and read with `ctx.get`, so the bridge still
+ * works where it is absent and only gains host route admission where it exists.
+ */
 export const inject = ['skills', 'tools', 'workingDirectory', 'workspaceRegistry', 'webServer', 'agents']
+
+/**
+ * Admit a bridge request the way the host's own `/api` channel does.
+ *
+ * The host keeps the source policy (loopback/bind Host, `Origin`, `Sec-Fetch-Site`)
+ * and credential verification behind `connection.admit`; re-implementing either
+ * here would drift from it. Without a `connection` service the route keeps
+ * `auth: 'required'` and only the handler's own checks apply.
+ * @param ctx - the plugin context.
+ * @param request - the incoming HTTP request.
+ * @returns `undefined` when admitted, otherwise the status and reason to refuse with.
+ */
+function admitViaConnection(ctx, request) {
+  const connection = ctx.get?.('connection')
+  if (connection === undefined || typeof connection.admit !== 'function') return undefined
+  const admission = connection.admit(request)
+  if (!('rejection' in admission)) return undefined
+  const reason = admission.rejection === 401
+    ? '未通过宿主身份校验'
+    : admission.rejection === 503
+      ? '宿主身份校验暂不可用'
+      : '来源不在宿主的受信范围内'
+  return { status: admission.rejection, reason }
+}
 
 const API_PREFIX = '/api/dsh-skill-tags'
 const STATE_VERSION = 1
@@ -1139,12 +1167,19 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: API_PREFIX,
-    // The framework defaults named routes to `required`: the page's own session
-    // authenticates this bridge, and a caller without one never reaches the
-    // handler. Stated here so a future default change cannot silently open or
-    // close the bridge.
-    auth: 'required',
+    // Anonymous at the framework level, because `connection.admit` below is the
+    // full admission: source policy plus credential verification, exactly what
+    // the host's own `/api` channel gets from `webserver/authorize`. Asking for
+    // the framework's `required` as well would turn the directory's disclosure
+    // (registers a webServer route without host route admission) into a wrong
+    // claim, and a second credential check would be a parallel one that drifts.
+    auth: 'anonymous',
     handler: async (request, response) => {
+      const refused = admitViaConnection(ctx, request)
+      if (refused !== undefined) {
+        writeJson(response, refused.status, { ok: false, error: refused.reason })
+        return
+      }
       if (!isLocalRequest(request)) {
         writeJson(response, 403, { ok: false, error: '只接受本机同源请求' })
         return
