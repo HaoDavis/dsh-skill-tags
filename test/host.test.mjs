@@ -458,6 +458,39 @@ test('a re-authentication refusal maps to its own status and reason', async (t) 
   assert.match(refused.body.error, /身份/)
 })
 
+test('the host is handed connection facts, not the raw node request', async (t) => {
+  // The shipped `connection.admit` spreads what it receives into
+  // `ConnectionTrustRequest` facts. A node `IncomingMessage` carries its body
+  // getter on the prototype, so spreading it throws: passing the raw request
+  // would make every call from the page fail. Assert the shape the host
+  // documents instead, on a request whose own body getter would throw.
+  let seen
+  const connection = { admit: (facts) => { seen = facts; return { peer: { id: 'peer-1' } } } }
+  const { call } = await createHarness(t, undefined, [], [], connection)
+  const ok = await call('GET', '/state')
+  assert.equal(ok.status, 200, ok.body.error)
+  assert.equal(typeof seen, 'object')
+  // `{...request}` is exactly what `admit` does internally; it must not throw.
+  assert.doesNotThrow(() => ({ ...seen }), 'the host must receive spreadable facts')
+  assert.equal(seen.headers.host, '127.0.0.1:52402')
+  assert.equal(seen.method, 'GET')
+  assert.equal(seen.transport, 'http')
+  assert.ok(seen.socket !== undefined, 'the source policy reads the socket')
+  // The webserver hands the handler a `URL`; the source policy only normalizes it.
+  assert.doesNotThrow(() => new URL(String(seen.url), 'http://x'))
+})
+
+test('a throwing host admission falls back to the bridge’s own source checks', async (t) => {
+  // A host whose admission API throws must not turn the page into 400s: the
+  // bridge keeps working, and its own loopback check still refuses outsiders.
+  const connection = { admit: () => { throw new TypeError('Illegal invocation') } }
+  const { call } = await createHarness(t, undefined, [], [], connection)
+  const ok = await call('GET', '/state')
+  assert.equal(ok.status, 200, ok.body.error)
+  const remote = await call('GET', '/state', undefined, {}, '10.0.0.7')
+  assert.equal(remote.status, 403)
+})
+
 test('without a connection service the bridge keeps its own source checks', async (t) => {
   const { call } = await createHarness(t)
   const ok = await call('GET', '/state')

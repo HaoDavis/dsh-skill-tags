@@ -33,21 +33,54 @@ export const inject = ['skills', 'tools', 'workingDirectory', 'workspaceRegistry
  * and credential verification behind `connection.admit`; re-implementing either
  * here would drift from it. Without a `connection` service the route keeps
  * `auth: 'required'` and only the handler's own checks apply.
+ *
+ * The object handed over is the handler's `request`, whose `url` is a `URL` and
+ * which carries the listener's `signal`. `connection.admit` is documented to
+ * take `ConnectionTrustRequest` facts, and the shipped implementation spreads
+ * whatever it receives into those facts; a node `IncomingMessage` cannot be
+ * spread (its body getter lives on the prototype), so passing the raw request
+ * would make `admit` throw and the listener answer every call with 400.
  * @param ctx - the plugin context.
- * @param request - the incoming HTTP request.
- * @returns `undefined` when admitted, otherwise the status and reason to refuse with.
+ * @param request - the handler's request, as the webserver passes it.
+ * @returns `undefined` when the host admitted the request, otherwise the
+ *   refusal status and reason.
  */
-function admitViaConnection(ctx, request) {
+function hostRefusal(ctx, request) {
   const connection = ctx.get?.('connection')
   if (connection === undefined || typeof connection.admit !== 'function') return undefined
-  const admission = connection.admit(request)
-  if (!('rejection' in admission)) return undefined
-  const reason = admission.rejection === 401
+  const admission = connection.admit({
+    headers: request.headers ?? {},
+    method: request.method,
+    url: request.url,
+    transport: 'http',
+    ...(request.signal === undefined ? {} : { signal: request.signal }),
+    socket: request.socket,
+  })
+  if (admission === undefined || admission === null || !('rejection' in admission)) return undefined
+  const status = admission.rejection === 401 || admission.rejection === 403 ? admission.rejection : 503
+  const reason = status === 401
     ? '未通过宿主身份校验'
-    : admission.rejection === 503
+    : status === 503
       ? '宿主身份校验暂不可用'
       : '来源不在宿主的受信范围内'
-  return { status: admission.rejection, reason }
+  return { status, reason }
+}
+
+/**
+ * The same admission, with a host that throws treated as "no host admission
+ * available". The handler's own source checks still apply, and a broken or
+ * upgraded-out admission API never turns every call into a 400 or a 503.
+ * @param ctx - the plugin context.
+ * @param request - the handler's request.
+ * @returns `undefined` when admitted, otherwise the refusal to answer with.
+ */
+function admitViaConnection(ctx, request) {
+  try {
+    return hostRefusal(ctx, request)
+  } catch (error) {
+    console.warn('[skill-tags] host admission failed:', String(error))
+    return undefined
+  }
 }
 
 const API_PREFIX = '/api/dsh-skill-tags'
