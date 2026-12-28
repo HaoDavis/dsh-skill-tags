@@ -16,7 +16,7 @@ import { apply, installCatalog, leaderboardSkills, searchCatalog } from '../inde
 const ORIGINAL_HOME = process.env.DSH_HOME
 
 /** Apply the plugin to a throwaway profile and expose its bridge as `call`. */
-async function createHarness(t, reuseHome, liveAgents = [], initialSkills = [], connection) {
+async function createHarness(t, reuseHome, liveAgents = [], initialSkills = [], connection, runtime = {}) {
   const home = reuseHome ?? await mkdtemp(join(tmpdir(), 'skill-tags-test-'))
   process.env.DSH_HOME = home
   t.after(async () => {
@@ -46,8 +46,8 @@ async function createHarness(t, reuseHome, liveAgents = [], initialSkills = [], 
     },
     skills: { list: async () => skills },
     agents: { list: () => liveAgents, get: () => { throw new Error('no live agent') } },
-    workingDirectory: { get: () => undefined },
-    workspaceRegistry: { list: () => [], resolveByPath: async () => undefined },
+    workingDirectory: { get: runtime.workingDirectory ?? (() => undefined) },
+    workspaceRegistry: runtime.workspaceRegistry ?? { list: () => [], resolveByPath: async () => undefined },
   }
   apply(ctx)
   assert.equal(typeof handler, 'function', 'the bridge route must be registered')
@@ -538,6 +538,93 @@ test('a reload re-arms the skill guard for running conversations', async (t) => 
   assert.match(refusal.reason, /不在本对话的技能标签组/)
   assert.equal(guards[0]({ name: 'skill', arguments: { name: 'review' } }), undefined, 'an allowed skill passes')
   assert.equal(guards[0]({ name: 'bash', arguments: {} }), undefined, 'other tools are untouched')
+})
+
+test('a conversation is mapped to its workspace on DSH 0.4', async (t) => {
+  const agent = { session: { id: 'session-1', seq: 0, eventAt: () => undefined } }
+  const draft = { session: { id: 'session-2', seq: 0, eventAt: () => undefined } }
+  // DSH 0.4 removed `Workspace.path`: a workspace owns an environment, and a
+  // session belongs to the workspace that accounts its id, whatever directory
+  // it works in. Both routes must still end at the same workspace id.
+  const workspace = {
+    id: 'ws-1',
+    title: 'Project',
+    defaultEnvironmentId: 'env-1',
+    sessionIds: ['session-1'],
+  }
+  const harness = await createHarness(t, undefined, [agent, draft], [], undefined, {
+    workingDirectory: session => (session.id === 'session-1' ? '/work/secondary' : '/work/main'),
+    workspaceRegistry: {
+      list: () => [workspace],
+      environments: { mainDirectory: id => (id === 'env-1' ? '/work/main' : undefined) },
+      resolveByPath: async () => workspace,
+    },
+  })
+  const state = await harness.call('GET', '/state')
+  assert.equal(state.status, 200, state.body.error)
+  assert.equal(state.body.value.sessionWorkspace['session-1'], 'ws-1', 'the accounted session follows its membership')
+  assert.equal(state.body.value.sessionWorkspace['session-2'], 'ws-1', 'a draft falls back to the default environment directory')
+})
+
+test('a workspace tag applies through the session account on DSH 0.4', async (t) => {
+  const agent = { session: { id: 'session-1', seq: 0, eventAt: () => undefined } }
+  const workspace = {
+    id: 'ws-1',
+    title: 'Project',
+    defaultEnvironmentId: 'env-1',
+    sessionIds: ['session-1'],
+  }
+  const harness = await createHarness(t, undefined, [agent], [], undefined, {
+    workingDirectory: () => '/work/secondary',
+    workspaceRegistry: {
+      list: () => [workspace],
+      environments: { mainDirectory: () => '/work/main' },
+      resolveBySession: sessionId => (sessionId === 'session-1' ? workspace : undefined),
+      resolveByPath: async () => undefined,
+    },
+  })
+  await mkdir(join(harness.home, 'skill-tags'), { recursive: true })
+  await writeFile(harness.stateFile, JSON.stringify({
+    version: 1,
+    tags: [{ id: 'tag_a', name: 'A', createdAt: '2026-01-01T00:00:00.000Z' }],
+    skillTags: { review: ['tag_a'], test: [] },
+    workspaceTags: { 'ws-1': ['tag_a'] },
+    sessionTags: {},
+    sessionChoices: {},
+  }), 'utf8')
+  const catalog = {
+    source: {
+      kind: 'skill-catalog',
+      entries: [{ name: 'review', description: 'r' }, { name: 'test', description: 't' }],
+    },
+    content: [{ type: 'text', text: 'catalog' }],
+  }
+  const handler = harness.handlers['agent/pre-step']?.[0]
+  assert.equal(typeof handler, 'function')
+  const decision = await handler({ agent }, async () => ({ kind: 'enter', messages: [catalog] }))
+  const text = decision.messages[0].content[0].text
+  assert.match(text, /`review`/, 'the workspace tag is inherited before the session has its own choice')
+  assert.doesNotMatch(text, /`test`/)
+})
+
+test('DSH 0.3 workspaces with a path still resolve', async (t) => {
+  const agent = { session: { id: 'session-1', seq: 0, eventAt: () => undefined } }
+  const workspace = { id: 'ws-old', title: 'Old', path: '/work/old', sessionIds: [] }
+  const harness = await createHarness(t, undefined, [agent], [], undefined, {
+    workingDirectory: () => '/work/old',
+    workspaceRegistry: { list: () => [workspace], resolveByPath: async () => undefined },
+  })
+  const state = await harness.call('GET', '/state')
+  assert.equal(state.status, 200, state.body.error)
+  assert.equal(state.body.value.sessionWorkspace['session-1'], 'ws-old')
+})
+
+test('the DSH requirement is declared where the host reads it', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(typeof manifest.engines?.dsh, 'string', 'DSH reads top-level engines.dsh, not dsh.engines')
+  assert.match(manifest.engines.dsh, /\^0\.3\.0-rc\.1/)
+  assert.match(manifest.engines.dsh, /\^0\.4\.0-rc\.1/)
+  assert.equal(manifest.dsh?.engines, undefined, 'the nested copy would be silently ignored')
 })
 
 test('catalog search normalizes hits and rejects unusable queries', async (t) => {

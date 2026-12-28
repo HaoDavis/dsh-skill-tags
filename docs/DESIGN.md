@@ -40,7 +40,7 @@ DSH 的技能是**全局**的（`~/.dsh/skills`、`~/.agents/skills`、项目根
 
 ### 3. 标签组何时确定
 
-- 对话**第一次 pre-step** 时解析：优先 `sessionChoices`（新会话芯片里选的），否则按 `workingDirectory` → `workspaceRegistry.resolveByPath` 找到工作区，取其标签；
+- 对话**第一次 pre-step** 时解析：优先 `sessionChoices`（新会话芯片里选的），否则找会话所属的工作区，取其标签。DSH 0.4 起先问 `workspaceRegistry.resolveBySession(sessionId)`——会话按 id 归属工作区，与目录无关，多个工作区还可以共用一个目录；拿不到再按 `workingDirectory` → `workspaceRegistry.resolveByPath(cwd)` 回退（DSH 0.3 没有 `resolveBySession`，以及尚未归属的草稿）；
 - 解析结果写进 `sessionTags` 冻结，之后不变；同时把技能允许集写进 `sessionAllow`（第 4 节）；
 - “是否已开始”用**会话日志里有没有真实用户消息**判断（`session.seq` + `eventAt`），不用“有没有冻结快照”——早期版本在 `agent/created` 就写快照，导致新会话的芯片被误判为已开始而隐藏。
 
@@ -61,7 +61,7 @@ DSH 的技能是**全局**的（`~/.dsh/skills`、`~/.agents/skills`、项目根
 ### 6. 浏览器侧
 
 - 页面、菜单、芯片全部用**宿主槽位**（`sidebar.panellist`、`main`、`contextMenus`、`conversation.hero.options`、`conversation.session.header.actions`）；
-- 新会话芯片解析“当前会话属于哪个工作区”时，用宿主给槽位的标准属性 `useWorkspaces` 读取实时 Workspace 列表（和宿主 New Session 的工作区芯片同源），`/state` 里的 `sessionWorkspace` 只作回退。后者是插件页面读取时的在线会话映射：新建的会话或刚换过工作区的草稿不在其中，会让芯片误显示「全部技能」。
+- 新会话芯片解析“当前会话属于哪个工作区”时，用宿主给槽位的标准属性 `useWorkspaces` 读取实时 Workspace 列表（和宿主 New Session 的工作区芯片同源），`/state` 里的 `sessionWorkspace` 只作回退。后者是插件页面读取时的在线会话映射：新建的会话或刚换过工作区的草稿不在其中，会让芯片误显示「全部技能」。DSH 0.4 的 `Workspace` 已没有 `path`，主目录改从 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 读取（0.3 仍读 `path`）；映射优先看 `Workspace.sessionIds` 的会话归属，其次才用工作目录匹配。
 - 外观尽量抄宿主：芯片几何来自 `AgentPresetSeat`，列表/卡片沿用 `--dsw-alias-*` token；
 - 样式表在插件加载时注入一次（`ctx.effect` + `<style>`）。早期版本把样式放在页面组件里，导致页面没打开时芯片完全无样式（浏览器默认按钮）；
 - 不做跨站请求：HTTP 桥接只接受本机回环 socket、回环 Host（`127.0.0.1` / `localhost` / `::1`）与同源 Origin。校验 Host 是为了挡 DNS rebinding：攻击域名解析到 127.0.0.1 时，Origin 与 Host 仍然相等。
@@ -103,3 +103,4 @@ DSH 的技能是**全局**的（`~/.dsh/skills`、`~/.agents/skills`、项目根
 3. **自绘弹窗（portal）** 替菜单 → 面板样式没生效时看起来“点了没反应”；后来改用官方共享菜单（`contextMenus`）。
 4. **样式写在页面组件里** → 芯片没有样式，被当成“丑”的根源。
 5. **用快照存在与否当“已开始”** → 新会话芯片自我隐藏。
+6. **把版本范围写在 `dsh.engines.dsh`** → DSH 的兼容性检查只读顶层 `engines.dsh`（没有时才看顶层 `peerDependencies`），嵌套写法等于没有声明，0.4 一路放行；0.0.10 起改到顶层并放宽为 `^0.3.0-rc.1 || ^0.4.0-rc.1`。

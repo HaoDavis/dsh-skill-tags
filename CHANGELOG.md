@@ -2,6 +2,12 @@
 
 ## 未发布
 
+## 0.0.10
+
+- 适配 DSH 0.4.0-rc.1：工作区改为拥有环境（`workspace` 存储域升到 v3），`Workspace.path` 被移除，会话按 id 归属工作区，不再按目录判定。Host 快照改为从 `workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` 读取主目录，并优先按 `Workspace.sessionIds` 的会话归属把对话映射到工作区；解析工作区标签组时先用 `workspaceRegistry.resolveBySession(sessionId)`，找不到再按当前工作目录回退。修复在 0.4 上 `/state` 的 `sessionWorkspace` 为空、工作区标签组继承失效的问题；0.3.x 的 `Workspace.path` 与 `resolveByPath` 仍作为回退保留。
+- 支持范围放宽为 `^0.3.0-rc.1 || ^0.4.0-rc.1`（0.3.x 全系列与 0.4.x 自 0.4.0-rc.1 起），并把声明从 `dsh.engines` 移到 package.json **顶层** `engines.dsh`。DSH 的兼容性检查只读顶层 `engines`（以及顶层 `peerDependencies`），写在 `dsh.engines` 下会被当成“没有声明”而永远放行；0.2.x、0.4.0-alpha.* 与 0.5.x 及以后不在支持范围内。
+- 新增四项测试：0.4 工作区（环境主目录 + 会话归属）映射、0.4 通过 `resolveBySession` 继承工作区标签、0.3 `path` 回退，以及版本声明的顶层位置与范围。`npm test` 共 45 项。
+
 ## 0.0.9
 
 - 修复 0.0.8 引入的失效：页面的每个请求（读状态、切对话技能组、分组、搜索与下载）都返回 400，技能组菜单点了没有反应。根因是 0.0.8 把 node 的原始请求对象交给宿主的 `connection.admit`，而宿主的准入只接受它文档里的**事实对象**（`headers`／`method`／`url`／`transport`／`signal`／`socket`）；请求在准入这一步抛出异常，监听器按自己的兜底逻辑回了 400，页面于是一个请求也发不出去。

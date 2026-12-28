@@ -67,6 +67,29 @@ function hostRefusal(ctx, request) {
 }
 
 /**
+ * The directory a Workspace's new Sessions start in, across DSH versions.
+ *
+ * DSH 0.4 makes a Workspace own an environment instead of a directory and
+ * removes `Workspace.path`; the directory now lives in the default
+ * environment (`environments.mainDirectory(defaultEnvironmentId)`). DSH 0.3
+ * still stores it directly on `path`. Callers that need to match a Session's
+ * working directory use this helper so both layouts resolve.
+ * @param ctx - plugin context carrying `workspaceRegistry`.
+ * @param workspace - a Workspace from `workspaceRegistry.list()`.
+ * @returns the main directory when it can be read, otherwise undefined.
+ */
+function workspaceDirectory(ctx, workspace) {
+  if (typeof workspace.path === 'string') return workspace.path
+  if (workspace.defaultEnvironmentId === undefined) return undefined
+  try {
+    const directory = ctx.workspaceRegistry.environments?.mainDirectory?.(workspace.defaultEnvironmentId)
+    return typeof directory === 'string' ? directory : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * The same admission, with a host that throws treated as "no host admission
  * available". The handler's own source checks still apply, and a broken or
  * upgraded-out admission API never turns every call into a 400 or a 503.
@@ -830,9 +853,22 @@ export function apply(ctx) {
           ids = [...chosen]
         } else {
           ids = []
+          let workspace
+          // DSH 0.4: a Session belongs to the Workspace that accounts its id,
+          // whatever directory it works in. Workspaces can also share a folder.
           try {
-            const cwd = ctx.workingDirectory.get(agent.session)
-            const workspace = cwd === undefined ? undefined : await ctx.workspaceRegistry.resolveByPath(cwd)
+            if (typeof ctx.workspaceRegistry.resolveBySession === 'function') {
+              workspace = ctx.workspaceRegistry.resolveBySession(sessionId)
+            }
+          } catch (error) {
+            console.warn('[skill-tags] workspace membership lookup failed:', String(error))
+          }
+          // DSH 0.3 and drafts not yet accounted: fall back to the directory.
+          try {
+            if (workspace === undefined) {
+              const cwd = ctx.workingDirectory.get(agent.session)
+              workspace = cwd === undefined ? undefined : await ctx.workspaceRegistry.resolveByPath(cwd)
+            }
             const workspaceId = workspace === undefined ? undefined : String(workspace.id)
             if (workspaceId !== undefined) ids = [...(state.workspaceTags[workspaceId] ?? [])]
           } catch (error) {
@@ -966,12 +1002,22 @@ export function apply(ctx) {
     const started = {}
     try {
       const workspaces = ctx.workspaceRegistry.list()
-      const byPath = new Map(workspaces.map(workspace => [workspace.path, String(workspace.id)]))
+      const bySession = new Map()
+      const byPath = new Map()
+      for (const workspace of workspaces) {
+        const workspaceId = String(workspace.id)
+        for (const sessionId of workspace.sessionIds ?? []) bySession.set(String(sessionId), workspaceId)
+        const directory = workspaceDirectory(ctx, workspace)
+        if (directory !== undefined) byPath.set(directory, workspaceId)
+      }
       for (const agent of ctx.agents.list()) {
         const sessionId = String(agent.session.id)
-        let cwd
-        try { cwd = ctx.workingDirectory.get(agent.session) } catch { cwd = undefined }
-        const workspaceId = cwd === undefined ? undefined : byPath.get(cwd)
+        let workspaceId = bySession.get(sessionId)
+        if (workspaceId === undefined) {
+          let cwd
+          try { cwd = ctx.workingDirectory.get(agent.session) } catch { cwd = undefined }
+          workspaceId = cwd === undefined ? undefined : byPath.get(cwd)
+        }
         if (workspaceId !== undefined) sessionWorkspace[sessionId] = workspaceId
         if (hasUserPrompt(agent.session)) started[sessionId] = true
       }

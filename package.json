@@ -1,11 +1,14 @@
 {
   "name": "dsh-skill-tags",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "license": "MIT",
   "type": "module",
   "description": "Skill tags for DeepSeek Harness — group global skills into reusable tag sets, let each Workspace and each new conversation use only its own group, and search, install or remove skills from skills.sh.",
   "publishConfig": {
     "access": "public"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.1 || ^0.4.0-rc.1"
   },
   "author": "Davis <haodavis@qq.com>",
   "repository": {
@@ -56,9 +59,6 @@
         "@deepseek-ai/dsh-client-ui-context-menu",
         "@deepseek-ai/dsh-client-ui-renderer"
       ]
-    },
-    "engines": {
-      "dsh": "^0.3.0-rc.1"
     }
   }
 }
